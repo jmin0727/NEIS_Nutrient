@@ -1,0 +1,337 @@
+{% extends "admin_base.html" %}
+{% block head %}
+<style>
+    .tool { display: grid; grid-template-columns: 150px minmax(0, 1fr) 270px; gap: 12px; align-items: start; }
+    @media (max-width: 900px) { .tool { grid-template-columns: minmax(0, 1fr); } #thumbs { flex-direction: row !important; max-height: none !important; } }
+    #thumbs { display: flex; flex-direction: column; gap: 6px; max-height: 76vh; overflow: auto; padding: 8px; }
+    #thumbs button { position: relative; flex: none; width: 118px; padding: 0; border: 2px solid transparent; border-radius: 6px; background: none; line-height: 0; cursor: pointer; }
+    #thumbs button.on { border-color: var(--link); }
+    #thumbs img { width: 100%; height: 78px; object-fit: cover; border-radius: 4px; }
+    #thumbs .tag { position: absolute; right: 4px; bottom: 4px; background: rgba(255, 255, 255, .93); line-height: 1.5; }
+    #stage { position: relative; overflow: hidden; background: #e7ebe9; border-radius: 0 0 8px 8px; }
+    #svg { display: block; width: 100%; height: 70vh; touch-action: none; user-select: none; }
+    #svg.draw { cursor: crosshair; }
+    #svg polygon { fill: rgba(46, 160, 100, .2); stroke: #7fe0a8; stroke-width: 1.5; vector-effect: non-scaling-stroke; cursor: move; }
+    #svg polygon.none { fill: rgba(230, 170, 30, .28); stroke: #e0a01c; stroke-dasharray: 5 4; }
+    #svg polygon.tray { fill: none; stroke: #93a19a; pointer-events: none; }
+    #svg polygon.on { fill: rgba(30, 107, 69, .42); stroke: #1e6b45; stroke-width: 2.5; stroke-dasharray: none; }
+    #svg.draw polygon { pointer-events: none; }
+    #svg circle { fill: #fff; stroke: #1e6b45; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: grab; }
+    #svg circle.mid { fill: #1e6b45; stroke: #fff; stroke-width: 1; opacity: .75; cursor: copy; }
+    #svg text { fill: #fff; stroke: #000; stroke-width: 4px; paint-order: stroke; font-weight: 600; pointer-events: none; }
+    #svg polyline { fill: none; stroke: #1e6b45; stroke-width: 2; vector-effect: non-scaling-stroke; }
+    #polys { display: grid; gap: 4px; max-height: 26vh; overflow: auto; }
+    #polys button { display: flex; justify-content: space-between; gap: 8px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+    #polys button.on { border-color: var(--link); background: #dcebe2; }
+    #quick { display: flex; flex-wrap: wrap; gap: 5px; max-height: 24vh; overflow: auto; }
+</style>
+{% endblock %}
+{% block content %}
+<h1>수동라벨링학습<small>사진만 있을 때 음식 영역은 자동으로 잡고, 라벨만 지정합니다.</small></h1>
+
+<div id="listView">
+    <section class="panel"><h2>사진 올리기</h2><div class="body" id="upload"></div></section>
+    <section class="panel" style="margin-top:12px"><h2>라벨링 작업</h2><div class="body" id="batches"></div></section>
+</div>
+
+<div id="toolView" hidden>
+    <div class="bar" style="margin-bottom:12px">
+        <a class="btn line" href="/admin/label">목록</a>
+        <b id="title"></b><span class="note" id="count"></span>
+        <a class="btn" id="next" style="margin-left:auto">라벨링 완료 → 추가학습</a>
+    </div>
+    <div class="tool">
+        <div class="panel" id="thumbs"></div>
+        <div class="panel">
+            <h2>
+                <button class="btn line sm" id="btnDraw" aria-pressed="false">새 영역 그리기 (N)</button>
+                <button class="btn line sm" id="btnUndo">되돌리기 (Ctrl+Z)</button>
+                <button class="btn line sm" id="btnAuto">자동 좌표 다시</button>
+                <label class="note">민감도 <select id="conf"><option value="0.05">많이 찾기</option><option value="0.15" selected>보통</option><option value="0.4">확실한 것만</option></select></label>
+                <button class="btn line sm" id="btnFit">화면 맞춤</button>
+                <span class="r"><button class="btn line sm" id="btnPrev">이전 (A)</button> <button class="btn line sm" id="btnNext">다음 (D)</button> <button class="btn line sm" id="btnDrop">사진 빼기</button></span>
+            </h2>
+            <div id="stage"><svg id="svg" role="application" aria-label="라벨링 영역"></svg></div>
+        </div>
+        <div class="panel"><div class="body" style="padding-top:12px">
+            <p id="state" class="note"></p>
+            <div id="polys"></div>
+            <form id="nameForm" class="bar">
+                <input id="name" list="names" maxlength="30" placeholder="라벨 이름 입력 후 Enter" aria-label="라벨 이름" style="width:100%">
+                <datalist id="names"></datalist>
+            </form>
+            <div id="hint"></div>
+            <div id="quick"></div>
+            <button class="btn line sm" id="btnDel">선택 영역 삭제 (Delete)</button>
+            <p class="note">영역 클릭 : 선택, 끌기 : 이동<br>흰 점 끌기 : 모양 수정, 파란 점 끌기 : 점 추가<br>흰 점 더블클릭 : 점 삭제<br>그리기 : 클릭으로 점 찍기, Enter 또는 첫 점 클릭으로 완료, Esc 취소<br>마우스 휠 : 확대, 빈 곳 끌기 : 화면 이동</p>
+        </div></div>
+    </div>
+</div>
+
+<script>
+const bid = new URLSearchParams(location.search).get("batch"), svg = $("svg");
+let batch = null, idx = 0, polys = [], sel = -1, history = [], draw = null, W = 1, H = 1, view = null, saveTimer = null, dirty = false, names = [], loadNo = 0;
+const isTray = (p) => p.name === "tray";
+const copy = () => JSON.stringify(polys);
+
+//---------------------------------------------------------------
+// 작업 목록
+//---------------------------------------------------------------
+async function MY_LIST() {
+    MY_UPLOAD_BOX($("upload"));
+    const {batches} = await MY_FETCH(`${API}/batches`);
+    $("batches").replaceChildren(batches.length ? MY_TABLE([["업로드"], ["시각"], ["라벨 완료", 1], [""]], batches.map((b) => [b.title, b.created_at, `${b.done_cnt} / ${b.img_cnt}`
+        , el("a", {class: "btn sm", href: b.need_map ? `/admin/train?batch=${b.bid}` : `/admin/label?batch=${b.bid}`}, b.need_map ? "라벨 이름 연결" : "라벨링")]))
+        : el("p", {class: "note"}, "진행 중인 작업이 없습니다. 사진을 올리면 시작됩니다."));
+}
+
+//---------------------------------------------------------------
+// 저장 : 고치면 0.6초 뒤 자동 저장, 사진을 넘길 때는 저장이 끝난 뒤 이동
+//---------------------------------------------------------------
+function MY_CHANGED() { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(() => MY_SAVE().catch((e) => MY_TOAST(e.message, true)), 600); MY_DRAW(); }
+let saving = Promise.resolve();
+function MY_SAVE() {
+    clearTimeout(saveTimer);
+    saving = saving.catch(() => {}).then(async () => {
+        if (!dirty) return;
+        const item = batch.items[idx], body = {polys: polys.map((p) => ({name: p.name, pts: p.pts, hint: p.hint || null, check: !!p.check}))};
+        dirty = false;
+        try { item.done = (await MY_FETCH(`${API}/batches/${bid}/ann/${item.img}`, "PUT", body)).done; } catch (e) { dirty = true; throw e; }
+        MY_THUMB();
+        $("state").textContent = item.done ? "저장됨 · 라벨 완료" : "저장됨 · 라벨이 없거나 확인이 필요한 영역이 있습니다";
+    });
+    return saving;
+}
+addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
+function MY_PUSH() { history.push(copy()); if (history.length > 100) history.shift(); }
+
+//---------------------------------------------------------------
+// 사진 열기
+//---------------------------------------------------------------
+async function MY_OPEN(i) {
+    if (i < 0 || i >= batch.items.length) return;
+    await MY_SAVE();
+    const no = ++loadNo, item = batch.items[i], url = `${API}/batches/${bid}/image/${item.img}`, img = new Image();
+    const [ann] = await Promise.all([MY_FETCH(`${API}/batches/${bid}/ann/${item.img}`), new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error("사진을 열지 못했습니다.")); img.src = url; })]);
+    if (no !== loadNo) return;       // 그 사이 다른 사진을 눌렀으면 무시
+    idx = i; polys = ann.polys; W = img.naturalWidth; H = img.naturalHeight; history = []; draw = null; svg.dataset.url = url;
+    MY_FIT(); MY_NEXT_SEL(-1); MY_THUMB(); MY_DRAW();
+    $("state").textContent = ann.orig;
+}
+function MY_THUMB() {
+    if ($("thumbs").children.length !== batch.items.length) $("thumbs").replaceChildren(...batch.items.map((it, i) => el("button", {"aria-label": it.orig, onclick: () => MY_RUN(null, () => MY_OPEN(i))}
+        , el("img", {src: `${API}/batches/${bid}/image/${it.img}`, alt: "", loading: "lazy"}), el("span", {class: "tag"}))));
+    [...$("thumbs").children].forEach((b, i) => {
+        b.className = i === idx ? "on" : "";
+        b.lastChild.textContent = batch.items[i].done ? "완료" : "미완료"; b.lastChild.className = "tag " + (batch.items[i].done ? "good" : "warn");
+    });
+    $("thumbs").children[idx]?.scrollIntoView({block: "nearest", inline: "nearest"});
+    $("count").textContent = `완료 ${batch.items.filter((x) => x.done).length} / ${batch.items.length}장`;
+}
+function MY_SELECT(i) {            // 확인 필요 영역은 사용자가 선택하면 확인한 것으로 처리
+    sel = i;
+    if (polys[i].check) { polys[i].check = false; MY_CHANGED(); } else MY_DRAW();
+}
+function MY_NEXT_SEL(from) {       // 라벨이 없는 다음 영역 선택
+    const n = polys.length;
+    sel = -1;
+    for (let k = 1; k <= n; k++) { const i = (from + k + n) % n; if (!polys[i].name) { sel = i; break; } }
+}
+
+//---------------------------------------------------------------
+// 그리기
+//---------------------------------------------------------------
+function MY_FIT() { view = [0, 0, W, H]; }
+const area = (p) => Math.abs(p.pts.reduce((s, [x, y], i) => { const [a, b] = p.pts[(i + 1) % p.pts.length]; return s + x * b - a * y; }, 0));
+function MY_DRAW() {
+    if (!view) return;
+    const box = svg.getBoundingClientRect(), px = 1 / Math.min(box.width / view[2], box.height / view[3]);      // 화면 1px 의 좌표 크기
+    svg.setAttribute("viewBox", view.join(" "));
+    svg.classList.toggle("draw", !!draw);
+    const out = [el("image", {href: svg.dataset.url, width: W, height: H})];
+    // 큰 영역을 먼저 그려야 겹친 작은 영역을 누를 수 있음
+    const order = polys.map((_, i) => i).sort((a, b) => area(polys[b]) - area(polys[a]));
+    for (const i of order) out.push(el("polygon", {"data-i": i, class: i === sel ? "on" : isTray(polys[i]) ? "tray" : polys[i].name && !polys[i].check ? "" : "none", points: polys[i].pts.map(([x, y]) => `${x * W},${y * H}`).join(" ")}));
+    for (const p of polys) if (!isTray(p)) {
+        const n = p.pts.length, cx = p.pts.reduce((s, v) => s + v[0], 0) / n * W, cy = p.pts.reduce((s, v) => s + v[1], 0) / n * H;
+        out.push(el("text", {x: cx, y: cy, "font-size": 14 * px, "text-anchor": "middle"}, p.name || "?"));
+    }
+    if (polys[sel] && !draw) polys[sel].pts.forEach(([x, y], k, a) => {
+        const [x2, y2] = a[(k + 1) % a.length];
+        if (Math.hypot((x2 - x) * W, (y2 - y) * H) > 22 * px) out.push(el("circle", {class: "mid", "data-mid": k, cx: (x + x2) / 2 * W, cy: (y + y2) / 2 * H, r: 4 * px}));
+        out.push(el("circle", {"data-k": k, cx: x * W, cy: y * H, r: 5.5 * px}));
+    });
+    if (draw) {
+        out.push(el("polyline", {points: [...draw.pts, draw.cur].filter(Boolean).map(([x, y]) => `${x * W},${y * H}`).join(" ")}));
+        draw.pts.forEach(([x, y]) => out.push(el("circle", {cx: x * W, cy: y * H, r: 5 * px})));
+    }
+    svg.replaceChildren(...out);
+    MY_SIDE();
+}
+function MY_SIDE() {
+    $("btnDraw").classList.toggle("on", !!draw); $("btnDraw").setAttribute("aria-pressed", !!draw);
+    $("btnUndo").disabled = !history.length; $("btnDel").disabled = sel < 0;
+    $("btnPrev").disabled = idx === 0; $("btnNext").disabled = idx === batch.items.length - 1;
+    $("polys").replaceChildren(...(polys.length ? polys.map((p, i) => el("button", {class: i === sel ? "on" : "", onclick: () => MY_SELECT(i)}
+        , p.name || "라벨 없음", el("span", {class: "tag " + (p.name && !p.check ? "good" : "warn")}, !p.name ? "지정 필요" : p.check ? "눌러서 확인" : "완료"))) : [el("p", {class: "note"}, "찾은 영역이 없습니다. 새 영역을 그려주세요.")]));
+    const p = polys[sel], hint = p && !p.name && p.hint;
+    // 모델 의견은 참고용 : 눌러야만 지정됨
+    $("hint").replaceChildren(...(hint ? [el("span", {class: "note"}, "모델 의견 "), el("button", {class: "btn line sm", onclick: () => MY_NAME(hint.name)}, `${hint.name} (${Math.round(hint.conf * 100)}%)`)] : []));
+    const used = [...new Set([...batch.targets, ...polys.map((x) => x.name), ...recent])].filter((n) => n && n !== "tray").slice(0, 24);
+    $("quick").replaceChildren(...used.map((n) => el("button", {class: "btn line sm" + (p?.name === n ? " on" : ""), disabled: !p, onclick: () => MY_NAME(n)}, n)));
+}
+let recent = [];
+function MY_NAME(name) {
+    if (!polys[sel]) return MY_TOAST("먼저 영역을 선택하세요.", true);
+    name = name.trim();
+    if (!name) return;
+    if (!/^[0-9A-Za-z가-힣ㆍ·・()/&,_\- ]{1,30}$/.test(name)) return MY_TOAST("라벨은 한글, 영문, 숫자 30자 이내로 입력하세요.", true);
+    // 띄어쓰기만 다른 기존 라벨이 있으면 기존 표기로 통일
+    const key = (n) => n.normalize("NFKC").replace(/[\s·ㆍ・_\-]/g, "").toLowerCase();
+    name = names.find((n) => key(n) === key(name)) || recent.find((n) => key(n) === key(name)) || name;
+    MY_PUSH();
+    polys[sel].name = name;
+    recent = [name, ...recent.filter((n) => n !== name)].slice(0, 15);
+    $("name").value = "";
+    MY_NEXT_SEL(sel);
+    MY_CHANGED();
+}
+$("nameForm").onsubmit = (e) => { e.preventDefault(); MY_NAME($("name").value); };
+
+//---------------------------------------------------------------
+// 마우스
+//---------------------------------------------------------------
+function MY_POS(e, clamp = true) {
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()), c = (v) => clamp ? Math.min(Math.max(v, 0), 1) : v;
+    return [c(p.x / W), c(p.y / H)];
+}
+let drag = null;
+svg.onpointerdown = (e) => {
+    if (e.button || !view) return;
+    const t = e.target, pos = MY_POS(e);
+    if (draw) {
+        const first = draw.pts[0], scale = svg.getScreenCTM().a;
+        if (draw.pts.length >= 3 && Math.hypot((pos[0] - first[0]) * W, (pos[1] - first[1]) * H) * scale < 10) return MY_DRAW_END();
+        draw.pts.push(pos);
+        return MY_DRAW();
+    }
+    svg.setPointerCapture(e.pointerId);
+    if (t.dataset.k !== undefined) drag = {type: "point", k: +t.dataset.k};
+    else if (t.dataset.mid !== undefined) drag = {type: "mid", k: +t.dataset.mid};
+    else if (t.dataset.i !== undefined) { MY_SELECT(+t.dataset.i); drag = {type: "move", pts: polys[sel].pts}; }
+    else drag = {type: "pan", view: [...view], cx: e.clientX, cy: e.clientY};
+    Object.assign(drag, {start: pos, sx: e.clientX, sy: e.clientY, moved: false});
+};
+svg.onpointermove = (e) => {
+    if (draw) { draw.cur = MY_POS(e); return MY_DRAW(); }
+    if (!drag || (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 3)) return;
+    if (drag.type === "pan") {
+        const s = svg.getScreenCTM().a;
+        drag.moved = true;
+        view = [drag.view[0] - (e.clientX - drag.cx) / s, drag.view[1] - (e.clientY - drag.cy) / s, drag.view[2], drag.view[3]];
+        return MY_DRAW();
+    }
+    const pos = MY_POS(e), p = polys[sel];
+    if (!drag.moved) {
+        MY_PUSH(); drag.moved = true;
+        if (drag.type === "mid") { p.pts.splice(drag.k + 1, 0, pos); drag = {...drag, type: "point", k: drag.k + 1}; }
+    }
+    if (drag.type === "point") p.pts[drag.k] = pos;
+    else {
+        const xs = drag.pts.map((v) => v[0]), ys = drag.pts.map((v) => v[1]);      // 사진 밖으로 나가지 않게
+        const dx = Math.min(Math.max(pos[0] - drag.start[0], -Math.min(...xs)), 1 - Math.max(...xs)), dy = Math.min(Math.max(pos[1] - drag.start[1], -Math.min(...ys)), 1 - Math.max(...ys));
+        p.pts = drag.pts.map(([x, y]) => [x + dx, y + dy]);
+    }
+    MY_DRAW();
+};
+svg.onpointerup = svg.onpointercancel = () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.type === "pan") { if (!d.moved) { sel = -1; MY_DRAW(); } } else if (d.moved) MY_CHANGED();
+};
+svg.ondblclick = (e) => {
+    // 첫 클릭 뒤 다시 그려지므로 위치로 점을 찾는다
+    if (draw || !polys[sel]) return;
+    const pos = MY_POS(e), s = svg.getScreenCTM().a, k = polys[sel].pts.findIndex(([x, y]) => Math.hypot((x - pos[0]) * W, (y - pos[1]) * H) * s < 9);
+    if (k < 0) return;
+    if (polys[sel].pts.length <= 3) return MY_TOAST("점은 3개 이상이어야 합니다.", true);
+    MY_PUSH(); polys[sel].pts.splice(k, 1); MY_CHANGED();
+};
+svg.addEventListener("wheel", (e) => {
+    if (!view) return;
+    e.preventDefault();
+    const [x, y] = MY_POS(e, false), f = e.deltaY > 0 ? 1.2 : 1 / 1.2, w = Math.min(Math.max(view[2] * f, W / 12), W * 1.5), r = w / view[2];
+    view = [x * W - (x * W - view[0]) * r, y * H - (y * H - view[1]) * r, w, view[3] * r];
+    MY_DRAW();
+}, {passive: false});
+function MY_DRAW_END() {
+    const pts = draw.pts;
+    if (pts.length < 3) return MY_TOAST("점을 3개 이상 찍어주세요.", true);
+    MY_PUSH(); draw = null;
+    polys.push({name: "", pts}); sel = polys.length - 1;
+    MY_CHANGED(); $("name").focus();
+}
+
+//---------------------------------------------------------------
+// 버튼, 단축키
+//---------------------------------------------------------------
+$("btnDraw").onclick = () => { draw = draw ? null : {pts: []}; sel = -1; MY_DRAW(); };
+$("btnUndo").onclick = () => {
+    if (draw) { draw.pts.pop(); return MY_DRAW(); }
+    if (!history.length) return;
+    polys = JSON.parse(history.pop()); sel = Math.min(sel, polys.length - 1); MY_CHANGED();
+};
+$("btnDel").onclick = () => { if (!polys[sel]) return; MY_PUSH(); polys.splice(sel, 1); MY_NEXT_SEL(sel - 1); MY_CHANGED(); };
+$("btnFit").onclick = () => { MY_FIT(); MY_DRAW(); };
+$("btnPrev").onclick = () => MY_RUN(null, () => MY_OPEN(idx - 1));
+$("btnNext").onclick = () => MY_RUN(null, () => MY_OPEN(idx + 1));
+$("btnAuto").onclick = async (e) => {
+    if (polys.some((p) => p.name && !isTray(p)) && !await MY_CONFIRM("자동 좌표 다시 만들기", "이 사진에 지정한 라벨과 수정한 영역이 새 좌표로 바뀝니다. (되돌리기 가능)", "다시 만들기")) return;
+    const at = idx;
+    await MY_RUN(e.target, async () => {
+        const r = await MY_FETCH(`${API}/batches/${bid}/segment/${batch.items[at].img}?conf=${$("conf").value}`, "POST");
+        if (at !== idx) return;
+        MY_PUSH(); polys = r.polys; MY_NEXT_SEL(-1); MY_CHANGED();
+    });
+};
+$("btnDrop").onclick = async () => {
+    if (!await MY_CONFIRM("사진 빼기", "이 사진을 작업에서 삭제합니다. 되돌릴 수 없습니다.", "빼기", true)) return;
+    MY_RUN(null, async () => {
+        clearTimeout(saveTimer); await saving.catch(() => {}); dirty = false;
+        await MY_FETCH(`${API}/batches/${bid}/image/${batch.items[idx].img}`, "DELETE");
+        batch.items.splice(idx, 1);
+        if (!batch.items.length) return location.href = "/admin/label";
+        $("thumbs").replaceChildren();
+        await MY_OPEN(Math.min(idx, batch.items.length - 1));
+    });
+};
+$("next").onclick = (e) => { e.preventDefault(); MY_RUN(null, async () => { await MY_SAVE(); location.href = `/admin/train?batch=${bid}`; }); };
+addEventListener("keydown", (e) => {
+    if (!batch || document.querySelector("dialog")) return;
+    const typing = /INPUT|SELECT/.test(e.target.tagName);
+    if (e.key === "Escape") { draw = null; e.target.blur?.(); return MY_DRAW(); }
+    if (typing) return;
+    if (e.ctrlKey && e.code === "KeyZ") { e.preventDefault(); $("btnUndo").click(); }
+    else if (e.ctrlKey || e.altKey || e.metaKey) return;
+    else if (e.key === "Enter" && draw) { e.preventDefault(); MY_DRAW_END(); }
+    else if (e.key === "Delete") $("btnDel").click();
+    else if (e.code === "KeyN") $("btnDraw").click();        // code 를 쓰면 한글 입력 상태에서도 동작
+    else if (e.code === "KeyA") $("btnPrev").click();
+    else if (e.code === "KeyD") $("btnNext").click();
+});
+addEventListener("resize", MY_DRAW);
+
+MY_RUN(null, async () => {
+    if (!bid) return MY_LIST();
+    batch = await MY_FETCH(`${API}/batches/${bid}`);
+    if (batch.need_map) return location.replace(`/admin/train?batch=${bid}`);
+    while (batch.wait_cnt) batch.wait_cnt = (await MY_FETCH(`${API}/batches/${bid}/prepare`, "POST")).wait_cnt;
+    if (!batch.items.length) return location.replace("/admin/label");
+    $("listView").hidden = true; $("toolView").hidden = false;
+    $("title").textContent = batch.title;
+    names = (await MY_FETCH(`${API}/classes`)).classes.map((c) => c.name);
+    $("names").replaceChildren(...names.filter((n) => n !== "tray").map((n) => el("option", {value: n})));
+    await MY_OPEN(Math.max(batch.items.findIndex((x) => !x.done), 0));
+});
+</script>
+{% endblock %}

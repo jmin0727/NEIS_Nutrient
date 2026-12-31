@@ -1,0 +1,11 @@
+<header class="top">
+    <a class="brand" href="{{ url_for('user_home') }}">
+        <svg viewBox="0 0 28 22" aria-hidden="true"><rect width="28" height="22" rx="5" fill="#1e6b45"/><rect x="3" y="3" width="6" height="6" rx="2" fill="#fff"/><rect x="11" y="3" width="6" height="6" rx="2" fill="#fff"/><rect x="19" y="3" width="6" height="6" rx="2" fill="#fff"/><ellipse cx="8.500" cy="15" rx="5.500" ry="4" fill="#fff"/><ellipse cx="19.500" cy="15" rx="5.500" ry="4" fill="#fff"/></svg>
+        식판 영양 분석
+    </a>
+    <nav>
+        <a href="{{ url_for('user_home') }}" {% if page == "chat" %}class="on" aria-current="page"{% endif %}>분석</a>
+        <a href="{{ url_for('user_calendar') }}" {% if page == "calendar" %}class="on" aria-current="page"{% endif %}>캘린더</a>
+    </nav>
+    <form method="post" action="{{ url_for('logout') }}"><button>로그아웃</button></form>
+</header>

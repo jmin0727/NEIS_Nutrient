@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ dict(MY_MENUS)[MY_PAGE] }} - 식판 영양 분석 관리자</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+<script src="{{ url_for('static', filename='admin.js') }}"></script>
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="side">
+    <div class="logo">식판 영양 분석<small>관리자 · {{ MY_USER.nickname }}</small></div>
+    <nav>
+        {% for key, name in MY_MENUS %}
+        <a href="{{ url_for('admin_page', page=key) }}" {% if key == MY_PAGE %}class="on" aria-current="page"{% endif %}>{{ name }}</a>
+        {% endfor %}
+    </nav>
+    <div class="foot">
+        <a href="{{ url_for('user_home') }}" target="_blank" rel="noopener">사용자 화면</a>
+        <form method="post" action="{{ url_for('logout') }}"><button>로그아웃</button></form>
+    </div>
+</header>
+<main class="page">
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

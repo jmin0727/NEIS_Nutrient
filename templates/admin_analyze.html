@@ -1,0 +1,160 @@
+{% extends "admin_base.html" %}
+{% block head %}
+<style>
+    .cards { display: grid; gap: 12px; }
+    .shot { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 14px; padding: 14px; }
+    @media (max-width: 800px) { .shot { grid-template-columns: minmax(0, 1fr); } }
+    .shot > div > * + * { margin-top: 8px; }
+    .photo polygon { stroke: #7fe0a8; stroke-width: 2; vector-effect: non-scaling-stroke; fill: rgba(46, 160, 100, .24); }
+    .photo rect { fill: none; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+    .photo text { fill: #fff; stroke: #000; stroke-width: 4px; paint-order: stroke; font-weight: 600; }
+    .no-mask polygon, .no-box rect, .no-name text { display: none; }
+</style>
+{% endblock %}
+{% block content %}
+<h1>식단분석<small>여러 장을 한 번에 분석합니다. 결과는 저장되지 않습니다.</small></h1>
+
+<section class="panel"><div class="body" style="padding-top:14px">
+    <div class="drop" id="drop">식판 사진을 여기에 끌어다 놓으세요 (여러 장, 폴더 가능)</div>
+    <div class="bar">
+        <label>확신도 기준 <input type="range" id="conf" min="0.05" max="0.9" step="0.05" value="0.25"><b id="confText">25%</b></label>
+        <label><input type="checkbox" id="useAi" checked>AI 보정 (사진마다 Claude 요금 발생)</label>
+        <span class="note">표시</span>
+        <label><input type="checkbox" id="showMask" checked>마스크</label>
+        <label><input type="checkbox" id="showBox">박스</label>
+        <label><input type="checkbox" id="showName" checked>이름·확신도</label>
+    </div>
+    <div class="bar">
+        <button class="btn" id="btnRun" disabled>분석 시작</button>
+        <button class="btn line" id="btnAgain" disabled>현재 설정으로 전체 다시 분석</button>
+        <button class="btn line" id="btnCsv" disabled>CSV 저장</button>
+        <button class="btn line" id="btnClear" disabled>비우기</button>
+        <span class="note" id="info">확신도를 낮추면 더 많이 찾지만 잘못 찾는 것도 늘어납니다.</span>
+    </div>
+</div></section>
+
+<section class="panel" id="sumBox" hidden><h2>전체 요약</h2><div class="body" id="sum"></div></section>
+<div class="cards" id="cards"></div>
+
+<script>
+let shots = [], running = false, labelBid = null;
+
+const MY_VIEW = () => { for (const [id, c] of [["showMask", "no-mask"], ["showBox", "no-box"], ["showName", "no-name"]]) $("cards").classList.toggle(c, !$(id).checked); };
+["showMask", "showBox", "showName"].forEach((id) => $(id).onchange = MY_VIEW);
+MY_VIEW();
+$("conf").oninput = () => $("confText").textContent = Math.round($("conf").value * 100) + "%";
+
+function MY_BUTTONS() {
+    const wait = shots.filter((s) => !s.result && !s.error).length, done = shots.filter((s) => s.result).length;
+    $("btnRun").textContent = running ? `분석 중 ${done} / ${shots.length}` : wait ? `분석 시작 (${wait}장)` : "분석 시작";
+    $("btnRun").disabled = running || !wait;
+    $("btnAgain").disabled = running || !(shots.length - wait);
+    $("btnClear").disabled = running || !shots.length;
+    $("btnCsv").disabled = !done;
+}
+
+MY_DROP($("drop"), "image/jpeg,image/png,image/webp", true, (list) => {
+    const imgs = list.filter((x) => IS_IMG(x.path));
+    if (!imgs.length) return MY_TOAST("사진 파일이 없습니다.", true);
+    for (const x of imgs) {
+        const s = {file: x.file, name: x.file.name, url: URL.createObjectURL(x.file), card: el("section", {class: "panel shot"})};
+        shots.push(s);
+        $("cards").append(s.card);
+        MY_DRAW(s);
+    }
+    MY_BUTTONS();
+});
+
+function MY_OVERLAY(r) {
+    const W = r.width, H = r.height, size = Math.max(W, H) / 32;
+    const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, "aria-hidden": "true"});
+    for (const p of r.polys) {
+        const pts = p.pts.map(([x, y]) => [x * W, y * H]), xs = pts.map((v) => v[0]), ys = pts.map((v) => v[1]);
+        const x = Math.min(...xs), y = Math.min(...ys);
+        svg.append(el("rect", {x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y}));
+        if (p.name === "tray") continue;       // 식판은 전체를 덮으므로 박스만
+        svg.append(el("polygon", {points: pts.map((v) => v.join()).join(" ")}));
+    }
+    for (const p of r.polys) if (p.name !== "tray") {      // 글자는 마스크 위에
+        const cx = p.pts.reduce((s, v) => s + v[0], 0) / p.pts.length * W, cy = p.pts.reduce((s, v) => s + v[1], 0) / p.pts.length * H;
+        svg.append(el("text", {x: cx, y: cy, "font-size": size, "text-anchor": "middle"}, `${p.name} ${Math.round(p.conf * 100)}%`));
+    }
+    return svg;
+}
+
+function MY_DRAW(s) {
+    const r = s.result, photo = el("div", {class: "photo"}, el("img", {src: s.url, alt: s.name}), r ? MY_OVERLAY(r) : null);
+    const left = el("div", {}, photo, el("div", {class: "bar"}, el("span", {class: "note"}, s.name)));
+    const right = el("div");
+    if (r) {
+        const tag = r.corrected ? el("span", {class: "tag good"}, "AI 보정") : el("span", {class: "tag warn"}, "AI 보정 전");
+        right.append(el("div", {class: "bar"}, el("b", {}, r.is_food ? `${num(r.total.kcal)} kcal` : "음식을 찾지 못했습니다"), tag, el("span", {class: "note"}, `확신도 ${Math.round(s.conf * 100)}% 이상, YOLO 탐지 ${r.yolo_list.length}종`)));
+        if (r.food_list.length) right.append(MY_TABLE([["음식"], ["양(g)", 1], ...NTR.map(([n, , u]) => [`${n}(${u})`, 1]), ["출처"]]
+            , [...r.food_list.map((f) => [f.name, num(f.grams, 0), ...NTR.map(([, k]) => num(f[k])), f.source + (f.db_food_name && f.db_food_name !== f.name ? ` (${f.db_food_name})` : "")])
+               , ["합계", "", ...NTR.map(([, k]) => num(r.total[k])), ""]]));
+        right.append(el("p", {class: "note"}, r.comment));
+    } else right.append(el("p", {class: s.error ? "bad" : "note"}, s.error || (s.busy ? "분석 중입니다..." : "분석 대기")));
+    if (r || s.error) {
+        const b = el("button", {class: "btn line sm"}, s.sent ? "학습용으로 보냄" : "학습용으로 보내기");
+        b.disabled = !!s.sent;
+        b.title = "잘못 인식한 사진을 수동라벨링학습으로 보냅니다";
+        b.onclick = () => MY_RUN(b, () => MY_SEND(s)).then(() => MY_DRAW(s));
+        left.lastChild.append(b);
+    }
+    s.card.replaceChildren(left, right);
+}
+
+// 잘못 인식한 사진 → 수동라벨링학습 작업으로
+async function MY_SEND(s) {
+    if (!labelBid) labelBid = (await MY_FETCH(`${API}/batches`, "POST", {title: "식단분석에서 보낸 사진"})).bid;
+    const form = new FormData();
+    form.append("files", s.file, s.name);
+    const r = await MY_FETCH(`${API}/batches/${labelBid}/files`, "POST", form);
+    if (!r.image && !r.dup) throw new Error(r.errors[0] || "보내지 못했습니다.");
+    if (r.image) await MY_FETCH(`${API}/batches/${labelBid}/prepare`, "POST");
+    s.sent = true;
+    MY_TOAST(r.image ? "수동라벨링학습으로 보냈습니다." : "이미 등록된 사진입니다.");
+}
+
+async function MY_ANALYZE(s) {
+    s.busy = true; s.result = s.error = null; s.conf = Number($("conf").value);
+    MY_DRAW(s);
+    const form = new FormData();
+    form.append("file", s.file); form.append("conf", s.conf); form.append("use_ai", $("useAi").checked ? 1 : 0);
+    try { s.result = await MY_FETCH(`${API}/analyze`, "POST", form); } catch (e) { s.error = e.message; }
+    s.busy = false;
+    MY_DRAW(s); MY_BUTTONS(); MY_SUM();
+}
+async function MY_START(list) {
+    running = true;
+    list.forEach((s) => { s.result = s.error = null; MY_DRAW(s); });
+    MY_BUTTONS();
+    const queue = [...list], work = async () => { while (queue.length) await MY_ANALYZE(queue.shift()); };
+    await Promise.all([work(), work(), work()]);       // 동시에 3장씩
+    running = false;
+    MY_BUTTONS();
+}
+$("btnRun").onclick = () => MY_START(shots.filter((s) => !s.result && !s.error));
+$("btnAgain").onclick = () => MY_START(shots);
+$("btnClear").onclick = () => { shots.forEach((s) => URL.revokeObjectURL(s.url)); shots = []; $("cards").replaceChildren(); MY_SUM(); MY_BUTTONS(); };
+
+function MY_SUM() {
+    const done = shots.filter((s) => s.result?.is_food);
+    $("sumBox").hidden = !done.length;
+    if (!done.length) return;
+    const avg = (k) => done.reduce((t, s) => t + s.result.total[k], 0) / done.length;
+    $("sum").replaceChildren(MY_TABLE([["사진"], ...NTR.map(([n, , u]) => [`${n}(${u})`, 1]), ["음식"]]
+        , [...done.map((s) => [s.name.length > 30 ? s.name.slice(0, 30) + "…" : s.name, ...NTR.map(([, k]) => num(s.result.total[k])), s.result.food_list.map((f) => f.name).join(", ")])
+           , [`평균 (${done.length}장)`, ...NTR.map(([, k]) => num(avg(k))), ""]]));
+}
+
+$("btnCsv").onclick = () => {
+    const rows = [["사진", "음식", "양(g)", ...NTR.map(([n, , u]) => `${n}(${u})`), "출처"]];
+    for (const s of shots) for (const f of s.result?.food_list || []) rows.push([s.name, f.name, f.grams, ...NTR.map(([, k]) => f[k]), f.source]);
+    // 엑셀에서 수식으로 실행되지 않게 = + - @ 로 시작하는 글자는 앞에 ' 를 붙임
+    const cell = (v) => `"${(typeof v === "string" && /^[=+\-@]/.test(v) ? "'" + v : String(v)).replace(/"/g, '""')}"`;
+    const a = el("a", {href: URL.createObjectURL(new Blob(["\ufeff" + rows.map((r) => r.map(cell).join()).join("\r\n")], {type: "text/csv"})), download: "식단분석.csv"});
+    a.click();
+};
+</script>
+{% endblock %}

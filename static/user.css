@@ -1,0 +1,42 @@
+/* 사용자 화면 공통 디자인 : 흰 바탕 + 초록, 빨강은 "한 끼 기준 초과"에만 사용 */
+@font-face { font-family: Pretendard; src: url(PretendardVariable.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+:root { --ink: #17201b; --sub: #5d6963; --line: #e2e6e3; --steel: #f3f5f4; --steel2: #e7ebe9; --green: #1e6b45; --soft: #dcebe2; --red: #cf4327; --redsoft: #f8ddd6; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { color: var(--ink); background: #fff; font: 15px/1.6 Pretendard, 'Malgun Gothic', sans-serif; word-break: keep-all; }
+button, input { font: inherit; color: inherit; } button { cursor: pointer; } a { color: inherit; text-decoration: none; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* 상단 메뉴 */
+.top { display: flex; align-items: center; gap: 28px; height: 64px; padding: 0 32px; border-bottom: 1px solid var(--line); background: #fff; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+.brand svg { width: 28px; height: 22px; }
+.top nav { display: flex; gap: 4px; } .top nav a { padding: 7px 14px; border-radius: 8px; color: var(--sub); font-weight: 500; }
+.top nav a:hover { background: var(--steel); } .top nav a.on { color: var(--green); background: var(--soft); font-weight: 600; }
+.top form { margin-left: auto; } .top form button { border: 0; background: none; color: var(--sub); font-size: 14px; } .top form button:hover { color: var(--ink); }
+
+/* 버튼 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-weight: 600; white-space: nowrap; }
+.btn:hover { border-color: var(--green); color: var(--green); } .btn.main { border-color: var(--green); background: var(--green); color: #fff; } .btn.main:hover { background: #175638; color: #fff; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+/* 영양 식판 : 실제 식판처럼 위 3칸 + 아래 2칸, 칸 전체 = 200%, 양옆 눈금 = 한 끼 기준 */
+.tray { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 14px; border-radius: 28px; background: var(--steel2); }
+.cell { --fill: var(--soft); position: relative; isolation: isolate; overflow: hidden; grid-column: span 2; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 112px; padding: 10px 6px; border-radius: 22px; background: #fff; text-align: center; line-height: 1.35; }
+.cell.big { grid-column: span 3; min-height: 178px; border-radius: 50% / 46%; }
+.cell::before { content: ""; position: absolute; z-index: -1; inset: auto 0 0; height: var(--h); background: var(--fill); }
+.cell::after { content: ""; position: absolute; inset: 50% 0 auto; height: 2px; background: linear-gradient(90deg, var(--ink) 9px, transparent 9px calc(100% - 9px), var(--ink) calc(100% - 9px)); }
+.cell.over { --fill: var(--redsoft); }
+.cell span { font-size: 13px; color: #46524c; } .cell b { font-size: 21px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .cell.big b { font-size: 32px; }
+.cell b small { margin-left: 2px; font-size: 13px; font-weight: 500; } .cell em { font-size: 13px; font-style: normal; font-weight: 600; color: var(--green); } .cell.over em { color: #a8301a; }
+.etc { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px; font-size: 14px; color: var(--sub); } .etc b { color: var(--ink); font-weight: 600; }
+.std { margin-top: 8px; font-size: 13px; color: var(--sub); }
+
+/* 음식 목록 */
+.foods { width: 100%; border-collapse: collapse; } .foods td { padding: 11px 0; border-top: 1px solid var(--line); vertical-align: middle; } .foods tr:first-child td { border-top: 0; }
+.foods td:last-child { text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; } .foods small { color: var(--sub); font-weight: 400; font-size: 13px; }
+.foods .g { width: 90px; color: var(--sub); text-align: right; font-variant-numeric: tabular-nums; }
+.ai { margin-left: 6px; padding: 1px 7px; border-radius: 5px; background: var(--steel2); font-size: 12px; color: var(--sub); }
+.say { font-size: 17px; line-height: 1.55; font-weight: 500; letter-spacing: -.01em; }
+.msg { color: var(--sub); }

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>식사 캘린더 - 식판 영양 분석</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='user.css') }}">
+<script src="{{ url_for('static', filename='user.js') }}"></script>
+<style>
+    .app { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 40px; max-width: 1360px; margin: 0 auto; padding: 32px; align-items: start; }
+    h2 { font-size: 24px; letter-spacing: -.02em; line-height: 1.35; }
+    .month { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; } .month h2 { margin-right: auto; }
+    .month button { width: 38px; height: 38px; border: 1px solid var(--line); border-radius: 10px; background: #fff; } .month button:hover { border-color: var(--green); }
+    .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+    .week { padding-bottom: 2px; text-align: center; font-size: 13px; color: var(--sub); }
+    .day { position: relative; aspect-ratio: 1; overflow: hidden; border: 0; border-radius: 14px; background: var(--steel); text-align: left; }
+    .day:not(:disabled):hover { box-shadow: 0 0 0 2px var(--green); }
+    .day span { position: absolute; top: 6px; left: 9px; font-size: 13px; font-weight: 500; }
+    .day img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .day.has span { top: 6px; left: 6px; padding: 0 7px; border-radius: 7px; background: #fff; }
+    .day.has em { position: absolute; right: 6px; bottom: 6px; padding: 0 7px; border-radius: 7px; background: #fff; font-size: 12px; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .day:disabled { color: #8b9691; background: #fafbfa; cursor: default; } .day.today span { color: var(--green); font-weight: 700; } .day.sel { box-shadow: 0 0 0 3px var(--green) !important; }
+    .report-btns { display: flex; gap: 8px; margin-top: 20px; } .report-btns button { flex: 1; }
+
+    #detail { position: sticky; top: 24px; min-height: 300px; } #detail > .msg { margin-top: 4px; }
+    .hint { display: grid; place-content: center; min-height: 420px; padding: 32px; border-radius: 28px; background: var(--steel); color: var(--sub); text-align: center; }
+    .upload { margin: 12px 0 4px; }
+    .card { margin-top: 20px; } .card > img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 24px; margin: 6px 0 14px; }
+    .card h3 { margin: 26px 0 6px; font-size: 16px; } .card h3:first-child { margin-top: 0; } .card .say { margin-bottom: 14px; }
+    .card ul { list-style: none; } .card li { padding: 9px 0 9px 26px; border-top: 1px solid var(--line); position: relative; } .card li:first-child { border-top: 0; }
+    .card li::before { content: ""; position: absolute; left: 4px; top: 18px; width: 9px; height: 9px; border-radius: 3px; background: var(--green); } .card ul.bad li::before { background: var(--red); }
+    .foods { margin-top: 16px; }
+    /* 한 끼 평균 막대 : 가운데 세로선 = 한 끼 기준(100%) */
+    .bars { display: grid; grid-template-columns: 82px minmax(0, 1fr) 92px 56px; gap: 11px 12px; align-items: center; margin-top: 10px; font-variant-numeric: tabular-nums; }
+    .bar { position: relative; height: 14px; border-radius: 5px; background: var(--steel2); } .bar i { display: block; height: 100%; border-radius: 5px; background: var(--green); } .bar.over i { background: var(--red); }
+    .bar::after { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+    .bars span:nth-child(4n+3) { text-align: right; color: var(--sub); } .bars b { text-align: right; font-weight: 600; } .bars b.over { color: #b1361c; }
+    .card > small { display: block; margin-top: 14px; font-size: 13px; color: var(--sub); }
+    @media (max-width: 960px) {
+        .app { grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 20px 14px 48px; } #detail { position: static; } .hint { min-height: 0; } .grid { gap: 4px; } .day { border-radius: 10px; }
+        .day.has em { right: 0; bottom: 0; left: 0; padding: 0; border-radius: 0; font-size: 11px; text-align: center; } .day.has span { top: 3px; left: 3px; padding: 0 4px; font-size: 11px; }
+        .top { gap: 10px; height: 56px; padding: 0 14px; } .brand { font-size: 0; gap: 0; } .top nav a { padding: 6px 12px; } .report-btns .btn { padding: 0 8px; }
+        .bars { grid-template-columns: 74px minmax(0, 1fr) 80px 48px; gap: 11px 8px; font-size: 14px; }
+    }
+</style>
+</head>
+<body>
+{% set page = "calendar" %}{% include "user_top.html" %}
+<div class="app">
+    <section>
+        <div class="month">
+            <h2 id="title"></h2><button id="prev" aria-label="이전 달">‹</button><button id="next" aria-label="다음 달">›</button>
+        </div>
+        <div class="grid" id="grid"></div>
+        <div class="report-btns">
+            <button class="btn main" data-days="7">최근 1주 레포트</button>
+            <button class="btn" data-days="30">최근 1달 레포트</button>
+        </div>
+    </section>
+    <section id="detail" aria-live="polite"></section>
+</div>
+
+<script>
+let cur = new Date(); cur.setDate(1);
+let loadNo = 0, detailNo = 0;      // 늦게 도착한 이전 응답을 무시하기 위한 번호
+
+const MY_MSG = (text) => $("detail").replaceChildren(el("p", "hint", text));
+
+//---------------------------------------------------------------
+// 월별 캘린더
+//---------------------------------------------------------------
+async function MY_LOAD_MONTH() {
+    const no = ++loadNo, y = cur.getFullYear(), m = cur.getMonth();
+    $("title").textContent = `${y}년 ${m + 1}월`;
+    detailNo++;
+    MY_MSG("날짜를 누르면 식사 기록을 볼 수 있어요. 사진 위 숫자는 하루 합계 kcal입니다.");
+    let meals = [];
+    try {
+        meals = (await MY_FETCH(`/user/meals?month=${y}-${pad(m + 1)}`)).MY_MEALS;
+    } catch (e) { if (no === loadNo) MY_MSG(MY_ERR_TEXT(e)); }
+    if (no !== loadNo) return;
+
+    const byDate = {};
+    meals.forEach((v) => (byDate[v.date] ||= []).push(v));
+    const grid = $("grid");
+    grid.replaceChildren(..."일월화수목금토".split("").map((w) => el("div", "week", w)));
+    for (let i = 0; i < new Date(y, m, 1).getDay(); i++) grid.append(el("div"));
+    for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) {
+        const key = `${y}-${pad(m + 1)}-${pad(d)}`, list = byDate[key];
+        const b = el("button", "day");
+        if (key === ymd(new Date())) b.classList.add("today");
+        if (list) {
+            const kcal = Math.round(list.reduce((s, v) => s + v.total.kcal, 0));
+            const img = el("img"); img.src = `/user/image/${list.at(-1).meal_id}`; img.alt = "";
+            b.classList.add("has");
+            b.append(img, el("em", "", num(kcal)));
+            b.setAttribute("aria-label", `${m + 1}월 ${d}일, 식사 ${list.length}건, ${kcal}kcal`);
+        }
+        b.disabled = key > ymd(new Date());      // 미래 날짜는 선택 불가
+        b.onclick = () => {
+            document.querySelectorAll(".day.sel").forEach((x) => x.classList.remove("sel"));
+            b.classList.add("sel");
+            MY_SHOW_DAY(key, list || []);
+        };
+        b.append(el("span", "", d));
+        grid.append(b);
+    }
+    if (innerWidth > 960 && meals.length) grid.querySelectorAll(".day.has")[Object.keys(byDate).length - 1].click();    // PC : 최근 기록을 바로 표시
+}
+
+function MY_SHOW_DAY(key, list) {
+    detailNo++;
+    const link = el("a", "btn upload", "이 날짜에 식판 사진 올리기");
+    link.href = `/user?date=${key}`;
+    const name = new Date(key + "T00:00:00").toLocaleDateString("ko-KR", {month: "long", day: "numeric", weekday: "long"});
+    $("detail").replaceChildren(el("h2", "", name), ...(list.length ? [] : [el("p", "msg", "저장된 식사 기록이 없어요.")]), ...list.map((v) => {
+        const card = el("div", "card"), img = el("img");
+        img.src = `/user/image/${v.meal_id}`; img.alt = `${v.time} 식판 사진`;
+        card.append(el("p", "msg", v.time + (v.corrected ? "" : " (AI 보정 전)")), img, el("p", "say", v.comment), MY_TRAY(v.total), MY_FOODS(v.food_list));
+        return card;
+    }), link);
+    if (innerWidth <= 960) $("detail").scrollIntoView({behavior: "smooth"});
+}
+
+//---------------------------------------------------------------
+// 레포트
+//---------------------------------------------------------------
+document.querySelectorAll(".report-btns button").forEach((b) => b.onclick = async () => {
+    const no = ++detailNo, btns = document.querySelectorAll(".report-btns button");
+    btns.forEach((x) => x.disabled = true);
+    MY_MSG("레포트를 만들고 있어요. 30초 정도 걸릴 수 있어요.");
+    try {
+        const r = await MY_FETCH("/user/report", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({days: Number(b.dataset.days)})});
+        if (no === detailNo) MY_SHOW_REPORT(r, b.dataset.days === "7" ? "최근 1주" : "최근 1달");
+    } catch (e) { if (no === detailNo) MY_MSG(MY_ERR_TEXT(e)); }
+    btns.forEach((x) => x.disabled = false);
+});
+
+function MY_SHOW_REPORT(r, name) {
+    const card = el("div", "card");
+    const list = (title, items, cls) => { const ul = el("ul", cls); items.forEach((t) => ul.append(el("li", "", t))); card.append(el("h3", "", title), ul); };
+    card.append(r.report ? el("p", "say", r.report.summary) : el("p", "msg", "AI 권고안을 만들지 못했어요. 잠시 후 다시 시도해 주세요."));
+
+    // 한 끼 평균 막대 : 막대 전체 = 200%, 가운데 선 = 한 끼 기준
+    const bars = el("div", "bars");
+    for (const a of r.avg_list) {
+        const [n, , u] = NTR.find(([, k]) => k === a.key), over = MY_OVER(a.key, a.percent) ? " over" : "";
+        const bar = el("div", "bar" + over), i = el("i");
+        i.style.width = Math.min(a.percent / 2, 100) + "%"; bar.append(i);
+        bars.append(el("span", "", n), bar, el("span", "", `${num(a.avg, 0)}${u}`), el("b", over.trim(), `${num(a.percent)}%`));
+    }
+    card.append(el("h3", "", "한 끼 평균"), bars);
+    if (r.report) { list("잘하고 있어요", r.report.good_list); list("주의하세요", r.report.bad_list, "bad"); list("이렇게 해보세요", r.report.advice_list); }
+    card.append(el("small", "", "가운데 선이 한 끼 기준(식약처 1일 기준치 2,000kcal의 1/3)입니다. 사진으로 추정한 값이라 실제와 다를 수 있으며 의학적 진단이 아닙니다."));
+    $("detail").replaceChildren(el("h2", "", `${name} 레포트`), el("p", "msg", `${r.period} · 기록 ${r.day_cnt}일, 식사 ${r.meal_cnt}건`), card);
+    if (innerWidth <= 960) $("detail").scrollIntoView({behavior: "smooth"});
+}
+
+$("prev").onclick = () => { cur.setMonth(cur.getMonth() - 1); MY_LOAD_MONTH(); };
+$("next").onclick = () => { cur.setMonth(cur.getMonth() + 1); MY_LOAD_MONTH(); };
+MY_LOAD_MONTH();
+</script>
+</body>
+</html>

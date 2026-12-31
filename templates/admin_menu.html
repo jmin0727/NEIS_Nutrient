@@ -1,0 +1,107 @@
+{% extends "admin_base.html" %}
+{% block content %}
+<h1>식단메뉴추가학습<small>자주 나오는 급식 메뉴를 골라 새 라벨로 추가합니다.</small></h1>
+<div class="bar" role="group" aria-label="추가 방법">
+    <button class="btn line on" id="tabMenu" aria-pressed="true">식단에서 골라 추가</button>
+    <button class="btn line" id="tabFree" aria-pressed="false">식단 없이 직접 추가</button>
+</div>
+
+<section class="panel" id="menuBox">
+    <h2>1. 학교 급식 메뉴 누계 <small>NEIS 급식식단정보</small></h2>
+    <div class="body">
+        <form class="bar" id="schoolForm">
+            <label>학교 <input id="school" value="잠실고등학교" required minlength="2"></label>
+            <button class="btn line">학교 찾기</button>
+            <select id="schools" aria-label="검색된 학교" hidden></select>
+        </form>
+        <form class="bar" id="menuForm">
+            <label>시작일 <input type="date" id="start" required></label>
+            <label>종료일 <input type="date" id="end" required></label>
+            <label>끼니 <select id="meal"><option value="">전체</option><option value="1">조식</option><option value="2" selected>중식</option><option value="3">석식</option></select></label>
+            <button class="btn" id="btnMenu" disabled>메뉴 누계 보기</button>
+        </form>
+        <div id="menuTool" class="bar" hidden>
+            <label><input type="checkbox" id="onlyNew" checked>현재 라벨에 없는 메뉴만</label>
+            <label>메뉴 검색 <input id="find"></label>
+            <span class="note" id="menuInfo"></span>
+        </div>
+        <div id="menus" style="max-height:420px;overflow:auto"></div>
+    </div>
+</section>
+
+<section class="panel">
+    <h2>2. 추가할 라벨</h2>
+    <div class="body">
+        <div class="bar" id="picked"></div>
+        <form class="bar" id="addForm">
+            <label>라벨 직접 입력 <input id="addName" maxlength="30" placeholder="예) 마라샹궈"></label><button class="btn line">추가</button>
+        </form>
+        <p class="note">여기서 고른 이름은 라벨링 화면에서 바로 누를 수 있는 버튼으로 나옵니다. 실제 라벨 번호는 학습 데이터에 추가할 때 맨 뒤에 붙습니다.</p>
+    </div>
+</section>
+
+<section class="panel">
+    <h2>3. 데이터셋 올리기 <small>올리고 나면 라벨 확인 → 추가학습으로 이어집니다.</small></h2>
+    <div class="body" id="upload"></div>
+</section>
+
+<script>
+let menus = [], picked = [];
+
+function MY_TAB(free) {
+    $("menuBox").hidden = free;
+    for (const [id, on] of [["tabMenu", !free], ["tabFree", free]]) { $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on); }
+}
+$("tabMenu").onclick = () => MY_TAB(false);
+$("tabFree").onclick = () => MY_TAB(true);
+
+// 기본 기간 : 최근 3개월
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const from = new Date(); from.setMonth(from.getMonth() - 3);
+$("start").value = ymd(from); $("end").value = ymd(new Date());
+
+$("schoolForm").onsubmit = (e) => {
+    e.preventDefault();
+    MY_RUN(e.submitter, async () => {
+        const {schools} = await MY_FETCH(`${API}/neis/schools?name=${encodeURIComponent($("school").value)}`);
+        $("schools").hidden = !schools.length; $("btnMenu").disabled = !schools.length;
+        if (!schools.length) throw new Error("검색된 학교가 없습니다.");
+        $("schools").replaceChildren(...schools.map((s) => el("option", {value: `${s.office}|${s.code}`}, `${s.name} (${s.kind}, ${s.addr || ""})`)));
+    });
+};
+$("menuForm").onsubmit = (e) => {
+    e.preventDefault();
+    MY_RUN(e.submitter, async () => {
+        const [office, code] = $("schools").value.split("|");
+        const r = await MY_FETCH(`${API}/neis/menus?` + new URLSearchParams({office, code, start: $("start").value, end: $("end").value, meal: $("meal").value}));
+        menus = r.menus;
+        $("menuTool").hidden = false;
+        $("menuTool").dataset.cnt = r.meal_cnt;
+        MY_DRAW_MENU();
+    });
+};
+function MY_DRAW_MENU() {
+    const q = $("find").value.trim(), list = menus.filter((x) => (!$("onlyNew").checked || !x.label) && x.name.includes(q));
+    $("menuInfo").textContent = `급식 ${num($("menuTool").dataset.cnt)}회, 메뉴 ${num(menus.length)}종 중 ${num(list.length)}종`;
+    if (!list.length) return $("menus").replaceChildren(el("p", {class: "note"}, "해당하는 메뉴가 없습니다."));
+    $("menus").replaceChildren(MY_TABLE([["선택"], ["메뉴"], ["나온 횟수", 1], ["마지막 날짜"], ["현재 라벨"]], list.map((x) => [
+        el("input", {type: "checkbox", checked: picked.includes(x.name), "aria-label": `${x.name} 선택`, onchange: (e) => { picked = e.target.checked ? [...picked, x.name] : picked.filter((n) => n !== x.name); MY_DRAW_PICK(); }})
+        , x.name, num(x.cnt), x.last
+        , x.label ? el("span", {class: "tag good"}, `있음 : ${x.label}`) : x.similar ? el("span", {class: "tag"}, `비슷함 : ${x.similar.name}`) : el("span", {class: "tag warn"}, "없음")])));
+}
+$("onlyNew").onchange = $("find").oninput = MY_DRAW_MENU;
+
+function MY_DRAW_PICK() {
+    $("picked").replaceChildren(...(picked.length ? picked.map((n) => el("button", {class: "btn line sm", "aria-label": `${n} 빼기`, onclick: () => { picked = picked.filter((x) => x !== n); MY_DRAW_PICK(); if (menus.length) MY_DRAW_MENU(); }}, `${n} ×`)) : [el("span", {class: "note"}, "선택한 라벨이 없습니다.")]));
+}
+$("addForm").onsubmit = (e) => {
+    e.preventDefault();
+    const v = $("addName").value.trim();
+    if (v && !picked.includes(v)) picked.push(v);
+    $("addName").value = "";
+    MY_DRAW_PICK();
+};
+MY_DRAW_PICK();
+MY_UPLOAD_BOX($("upload"), () => ({targets: picked, title: picked.length ? "신규 : " + picked.slice(0, 3).join(", ") + (picked.length > 3 ? ` 외 ${picked.length - 3}개` : "") : ""}));
+</script>
+{% endblock %}

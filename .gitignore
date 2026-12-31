@@ -1,0 +1,38 @@
+# 폴더가 1GB 이상이라 "올릴 것만 적는" 방식 : 일단 전부 막고, ! 로 적은 것만 올린다
+/*
+
+!/.gitignore
+!/.env.example
+!/README.md
+!/requirements.txt
+!/step9_카카오로그인.py
+!/step10_FastAPI_영양소분석.py
+!/step11_사용자화면.py
+!/step12_FastAPI_관리자__.py
+!/step13_관리자화면__.py
+!/step14_추가학습_실행__.py
+!/templates/
+!/static/
+!/notebooks/
+!/docs/
+
+# datasets 는 식약처DB 와 클래스 목록만
+!/datasets/
+/datasets/*
+!/datasets/db/
+/datasets/db/*
+!/datasets/db/식약처_영양소DB.csv
+!/datasets/food_426/
+/datasets/food_426/*
+!/datasets/food_426/data.yaml
+
+# 초기 테스트 화면, 자동 생성 파일
+/templates/index.html
+/templates/index2.html
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+
+# 비밀값 (위에서 이미 막혔지만 한 번 더)
+.env
+*.env

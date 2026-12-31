@@ -1,0 +1,11 @@
+{% extends "login_base.html" %}
+{% block title %}사용자 화면{% endblock %}
+{% block content %}
+<h1>{{ MY_USER.nickname }}님, 안녕하세요</h1>
+<p>사용자 화면입니다. 식판 업로드 기능이 들어갈 자리입니다.</p>
+<dl>
+    <div><dt>회원번호</dt><dd>{{ MY_USER.kakao_id }}</dd></div>
+    <div><dt>권한</dt><dd>사용자{% if MY_USER.role == "admin" %} (관리자){% endif %}</dd></div>
+</dl>
+<form method="post" action="{{ url_for('logout') }}"><button class="btn">로그아웃</button></form>
+{% endblock %}

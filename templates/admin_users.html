@@ -1,0 +1,54 @@
+{% extends "admin_base.html" %}
+{% block content %}
+<h1>사용자 관리</h1>
+<section class="panel">
+    <h2>회원 <small id="info"></small><input class="r" id="find" placeholder="닉네임, 회원번호 검색" aria-label="회원 검색"></h2>
+    <div class="body" id="users"></div>
+</section>
+<section class="panel" id="mealBox" hidden>
+    <h2><span id="mealTitle"></span><label class="r"><input type="month" id="month" aria-label="조회할 달"></label></h2>
+    <div class="body" id="meals"></div>
+</section>
+<script>
+let users = [], cur = null;
+const now = new Date();
+$("month").value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+async function MY_LOAD() {
+    users = (await MY_FETCH("/admin/users/list")).MY_USERS;
+    MY_DRAW();
+}
+function MY_DRAW() {
+    const q = $("find").value.trim(), list = users.filter((u) => (u.nickname || "").includes(q) || u.kakao_id.includes(q));
+    $("info").textContent = `전체 ${users.length}명 · 관리자 ${users.filter((u) => u.role === "admin").length}명`;
+    $("users").replaceChildren(MY_TABLE([["닉네임"], ["회원번호"], ["권한"], ["식사 기록", 1], ["마지막 기록"], ["마지막 로그인"], ["가입일"], [""]], list.map((u) => {
+        const sel = el("select", {disabled: u.is_me, "aria-label": `${u.nickname} 권한`}, el("option", {value: "user", selected: u.role === "user"}, "사용자"), el("option", {value: "admin", selected: u.role === "admin"}, "관리자"));
+        sel.onchange = async () => {
+            const ok = await MY_CONFIRM("권한 변경", `${u.nickname} 님을 ${sel.value === "admin" ? "관리자로 바꿉니다. 모든 회원 기록과 모델을 관리할 수 있게 됩니다." : "일반 사용자로 바꿉니다."}`, "변경");
+            if (ok) await MY_RUN(sel, () => MY_FETCH(`/admin/users/${u.kakao_id}/role`, "POST", {role: sel.value}));
+            MY_RUN(null, MY_LOAD);
+        };
+        return [u.nickname + (u.is_me ? " (나)" : ""), u.kakao_id, sel, num(u.meal_cnt), u.last_meal, u.last_login, u.created_at
+            , el("button", {class: "btn line sm", onclick: () => { cur = u; MY_RUN(null, MY_MEALS); }}, "식사 기록")];
+    })));
+}
+$("find").oninput = MY_DRAW;
+$("month").onchange = () => MY_RUN(null, MY_MEALS);
+
+async function MY_MEALS() {
+    if (!cur || !$("month").value) return;
+    const u = cur, {MY_MEALS: list} = await MY_FETCH(`/admin/users/${u.kakao_id}/meals?month=${$("month").value}`);
+    $("mealBox").hidden = false;
+    $("mealTitle").textContent = `${u.nickname} 님의 식사 기록`;
+    $("meals").replaceChildren(list.length ? MY_TABLE([["사진"], ["일시"], ["음식"], ["칼로리(kcal)", 1], ["나트륨(mg)", 1], [""]], list.map((v) => [
+        el("a", {href: `/admin/users/meal/${v.meal_id}`, target: "_blank"}, el("img", {src: `/admin/users/meal/${v.meal_id}`, alt: `${v.date} 식판 사진`, height: 56, loading: "lazy", style: "border-radius:6px;display:block"}))
+        , `${v.date} ${v.time}`, v.food_list.map((f) => f.name).join(", "), num(v.total.kcal), num(v.total.sodium)
+        , el("button", {class: "btn line sm", onclick: async (e) => {
+            if (await MY_CONFIRM("식사 기록 삭제", `${v.date} ${v.time} 기록과 사진을 삭제합니다. 되돌릴 수 없습니다.`, "삭제", true))
+                await MY_RUN(e.target, async () => { await MY_FETCH(`/admin/users/meal/${v.meal_id}`, "DELETE"); await MY_MEALS(); await MY_LOAD(); });
+        }}, "삭제")])) : el("p", {class: "note"}, "이 달의 기록이 없습니다."));
+    $("mealBox").scrollIntoView({behavior: "smooth"});
+}
+MY_RUN(null, MY_LOAD);
+</script>
+{% endblock %}
